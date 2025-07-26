@@ -16,6 +16,8 @@
   },
   "dependencies": {
     "@types/wav": "^1.0.4",
+    "dotenv": "^17.2.1",
+    "groq-sdk": "^0.29.0",
     "mic": "^2.1.2",
     "wav": "^1.0.2"
   }
