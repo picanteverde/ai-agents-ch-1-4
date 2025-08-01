@@ -1,9 +1,63 @@
 import "dotenv/config";
 import mic from 'mic';
 import { Writer } from 'wav';
+import sound  from 'sound-play'
 import { Writable } from 'stream';
 import Groq from "groq-sdk";
 import fs, { createWriteStream } from 'fs';
+import { ChatGroq } from "@langchain/groq";
+import { createReactAgent } from "@langchain/langgraph/prebuilt";
+import { HumanMessage, SystemMessage } from "@langchain/core/messages";
+
+
+const chat = new ChatGroq({
+  model: "qwen/qwen3-32b",
+  temperature: 0,
+});
+
+const agent = createReactAgent({
+  llm: chat,
+  tools: [],
+});
+
+const systemPromptTemplate = `Eres una asistente llamada Victoria y vas a ayudar al usuario a
+resolver sus problemas. Recuerda responder de manera clara y concisa.
+Recuerda responder siempre en Ingles.
+La hora actual es {current_time}.
+Estamos en {country}`;
+
+const callAgent = async (input: string, state: Record<string, any> = {}) => {
+  state.lastPrompt = `System: \n${
+    systemPromptTemplate
+    .replace("{current_time}", new Date().toLocaleTimeString())
+    .replace("{country}", "Argentina")}
+    \nUser: \n${input}\n`;
+
+  const response = await agent.invoke({
+    messages: [
+      new SystemMessage(systemPromptTemplate
+        .replace("{current_time}", new Date().toLocaleTimeString())
+        .replace("{country}", "Argentina")
+      ),
+      new HumanMessage(input),
+    ]
+  });
+  const text = response.messages[response.messages.length - 1].content.toString();
+
+  if (text.startsWith('<think>')) {
+    const arr = text.split('</think>');
+    state.thought = arr[0].replace('<think>', '').trim();
+    console.log("Thought:", state.thought);
+    return arr[1].trim();
+  } else {
+    state.thought = undefined;
+    return text;
+  }
+};
+
+
+
+
 
 const groq = new Groq();
 
@@ -45,12 +99,19 @@ const record = () => {
 
 
 const silence = async () => {
-    // console.log("Detected silence...");
+    console.log("Detected silence...");
     if (!state.recording) return;
     state.recording = false;
     state.mic.stop();
     const audioFilename = await save(state.chunks);
-    console.log(await transcribe(audioFilename));
+    const userInput = await transcribe(audioFilename)
+    console.log("Transcribed text:", userInput);
+    // if (userInput.trim().toLowerCase().includes("victoria")) {
+    if (userInput.trim() !== "Gracias.") {
+        const response = await callAgent(userInput);
+        const audioResponse = await talk(response);
+        await sound.play(audioResponse);
+    }
     record();
 };
 
@@ -86,4 +147,21 @@ const transcribe = async (filename: string) => {
   // console.log(JSON.stringify(transcription, null, 2));
   return transcription.text
 }
+
+const talk = async (text: string) => {
+  const response = await groq.audio.speech.create({
+    model: "playai-tts",
+    voice: "Celeste-PlayAI",
+    input: text,
+    response_format: "wav"
+  });
+  const buffer = Buffer.from(await response.arrayBuffer());
+  const filename = `./audio/out-${Date.now()}.wav`;
+  await fs.promises.writeFile(filename, buffer);
+  return filename;
+}
+
+
+
+
 record()
